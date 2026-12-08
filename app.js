@@ -77,6 +77,7 @@ const browserSnapshot = (storage,key) => {
 };
 if (!shared) data = {...data,...browserSnapshot(localStore,storageKey)};
 data.recordNotes = data.recordNotes ?? {};
+data.automations = Array.isArray(data.automations) ? data.automations : [];
 if (!shared) {
   if (!data.pipelines.length) {
     data.pipelines = ['Sales Pipeline'];
@@ -369,12 +370,24 @@ function renderDashboard() {
   const cards = ui.dashboard==='Overview' ? [
     ['Total Contacts',data.contacts.length], ['Deals Won',closed(['Closed Won'])], ['Deals Lost',closed(['Closed Lost','Closed Lost to Competition'])],
     ['Top 5 Companies by Deal Count',top,'tall'], ['Tasks Closed',activity('Tasks')],
-    ['Events Completed',activity('Events')], ['Calls Completed',activity('Calls')], ...custom,
+    ['Events Completed',activity('Events')], ['Calls Completed',activity('Calls')],
+    ['Open Pipeline Value',money(data.deals.filter((d)=>!String(d.stage??'').startsWith('Closed')).reduce((t,d)=>t+Number(d.amount||0),0))],
+    ['Won Revenue',money(data.deals.filter((d)=>d.stage==='Closed Won').reduce((t,d)=>t+Number(d.amount||0),0))],
+    ['Win Rate',(()=>{const won=closed(['Closed Won']),lost=closed(['Closed Lost','Closed Lost to Competition']);return won+lost?`${Math.round(100*won/(won+lost))}%`:'—';})()],
+    ['Leads by Source',countBy(data.leads,'source','Not set'),'tall'],
+    ['Leads by Status',countBy(data.leads,'status','Not set'),'tall'],
+    ['Open Activities This Week',data.activities.filter((a)=>a.date&&a.date>=today()&&a.date<=plusDays(7)&&!['Completed','Deferred'].includes(a.status)).length],
+    ...custom,
   ] : custom;
   const workspaceStages = new Set(data.pipelines.flatMap(stagesFor));
   const open = [...workspaceStages].filter((stage)=>!stage.startsWith('Closed')).map((stage)=>[stage,data.deals.filter((r)=>r.stage===stage).length]);
   const max = Math.max(1,...open.map(([,count])=>count));
   return `<div class="toolbar">${action('dashboards',escape(ui.dashboard)+icon('down'),{class:'round'})}<span class="spacer"></span>${action('refresh','⟳',{class:'mode',title:'Refresh'})}${action('component',icon('plus')+' Component',{class:'primary'})}${action('dashboard-more',icon('more'),{class:'circle',title:'Dashboard actions'})}</div><div class="dashboard">${cards.map(([label,count,cls])=>`<article class="card ${cls??''}"><h3>${escape(label)}</h3>${Array.isArray(count)?count.map(([company,deals])=>`<p>${escape(company)} · ${deals}</p>`).join('')||'<span class="no-data">No data available</span>':`<span class="metric">${count}</span>`}</article>`).join('')}${ui.dashboard==='Overview'?`<article class="card wide"><h3>Open Deals by Stage</h3>${open.filter(([,n])=>n).map(([label,count])=>`<div class="chart-row"><span>${escape(label)}</span><div class="bar" style="width:${100*count/max}%"></div><span>${count}</span></div>`).join('')||'<p>No open deals</p>'}</article>`:''}</div>`;
+}
+function countBy(list,key,fallback) {
+  const counts=new Map();
+  for (const r of list) { const k=r[key]||fallback; counts.set(k,(counts.get(k)??0)+1); }
+  return [...counts].sort((a,b)=>b[1]-a[1]);
 }
 function renderSettings() {
   const section = ui.setting;
@@ -393,6 +406,8 @@ function renderSettings() {
     content=`<section class="settings-content"><h3>${escape(section)}</h3>${migration}${inner}</section>`;
   } else if (section==='Organization') {
     content=`<section class="settings-content"><h3>Organization</h3><form class="settings-form" data-form="organization">${field(['Organization Name','organization'],data.preferences)}${field(['Currency','currency',['INR','USD','EUR','GBP']],{currency:'INR',...data.preferences})}<button class="primary">Save</button></form></section>`;
+  } else if (section==='Automation') {
+    content=automationSettings();
   } else if (shared) {
     content=`<section class="settings-content"><h3>${escape(section)}</h3><p>This feature requires a separate integration.</p></section>`;
   } else {
@@ -510,7 +525,12 @@ function editRecord(module,id,extra={}) {
       }
       data[module]=data[module].map((r)=>r.id===id?updated:r);
     } else data[module].push(updated);
-    finish(`${label} ${existing?'updated':'created'}`);
+    const automatedTasks=automationModules[module]?runAutomations(module,updated,!existing):[];
+    if (automatedTasks.length) {
+      if (existing) data[module]=data[module].map((r)=>r.id===id?updated:r);
+      data.activities.push(...automatedTasks);
+    }
+    finish(`${label} ${existing?'updated':'created'}${automatedTasks.length?` · ${automatedTasks.length} task${automatedTasks.length===1?'':'s'} created by automation`:''}`);
   });
 }
 function isConverted(lead) { return Boolean(lead.convertedAt); }
@@ -524,6 +544,69 @@ function leadEditButton(lead, style) {
   return contact?action('edit',label('Edit Contact'),{class:style,title:`Edit contact ${name('contacts',contact)}`,data:{module:'contacts',id:contact.id}}):'';
 }
 
+const automationModules = {leads:'Leads',contacts:'Contacts',deals:'Deals'};
+const today = () => new Date().toISOString().slice(0,10);
+const plusDays = (n) => { const d=new Date(); d.setDate(d.getDate()+Number(n||0)); return d.toISOString().slice(0,10); };
+function runAutomations(module, record, isNew) {
+  const tasks=[];
+  for (const rule of data.automations) {
+    if (rule.active===false || rule.module!==module) continue;
+    if (rule.trigger==='created' && !isNew) continue;
+    if (rule.field && String(record[rule.field]??'').toLowerCase()!==String(rule.value??'').toLowerCase()) continue;
+    if (rule.action==='set-field' && rule.actionField) record[rule.actionField]=rule.actionValue;
+    if (rule.action==='assign-owner') record.owner=rule.actionValue;
+    if (rule.action==='create-task') {
+      const who=name(module,record);
+      tasks.push({id:crypto.randomUUID(),type:'Tasks',name:`${rule.actionValue||'Follow up'}: ${who}`,date:plusDays(rule.days),status:'Not Started',owner:record.owner??'',contact:module==='contacts'?who:module==='deals'?(record.contact??''):'',...(module==='leads'?{leadId:record.id}:{}),...(module==='deals'?{dealId:record.id}:{}),automated:rule.name});
+    }
+  }
+  return tasks;
+}
+function automationSettings() {
+  const fieldOptions=(module)=>forms[module].fields.filter(([, ,type])=>type!=='textarea'&&type!=='pipelines').map(([label,key])=>[label,key]);
+  const describe=(r)=>{
+    const when=`When a ${forms[r.module].label.toLowerCase()} is ${r.trigger==='created'?'created':'created or edited'}`;
+    const cond=r.field?` and ${escape(fieldOptions(r.module).find(([,k])=>k===r.field)?.[0]??r.field)} is "${escape(r.value)}"`:'';
+    const act=r.action==='create-task'?`create task "${escape(r.actionValue||'Follow up')}" due in ${Number(r.days||0)} day(s)`:r.action==='assign-owner'?`assign owner ${escape(r.actionValue||'Unassigned')}`:`set ${escape(fieldOptions(r.module).find(([,k])=>k===r.actionField)?.[0]??r.actionField)} to "${escape(r.actionValue)}"`;
+    return `${when}${cond}, ${act}.`;
+  };
+  const rows=data.automations.map((r)=>`<div class="record-note" style="border:1px solid var(--edge);border-radius:8px;padding:10px 12px;margin:8px 0"><p style="margin:0 0 6px"><strong>${escape(r.name)}</strong> ${r.active===false?'<em>(off)</em>':''}</p><p style="margin:0 0 8px">${describe(r)}</p>${action('toggle-automation',r.active===false?'Turn on':'Turn off',{class:'outline',data:{id:r.id}})} ${action('delete-automation','Delete',{class:'secondary',data:{id:r.id}})}</div>`).join('');
+  return `<section class="settings-content"><h3>Automation</h3><p>Workflow rules run automatically when records are saved in this workspace.</p>${rows||'<p><em>No workflow rules yet.</em></p>'}${action('new-automation','New Workflow Rule',{class:'primary'})}</section>`;
+}
+function newAutomation(module='leads') {
+  const fieldOptions=forms[module].fields.filter(([, ,type])=>type!=='textarea'&&type!=='pipelines');
+  const opt=(list,sel)=>list.map(([label,key])=>`<option value="${escape(key)}" ${key===sel?'selected':''}>${escape(label)}</option>`).join('');
+  drawer('New Workflow Rule',`<label class="form-row"><span>Rule name</span><input name="ruleName" required></label>
+<label class="form-row"><span>Module</span><select name="ruleModule" data-automation-module>${Object.entries(automationModules).map(([k,l])=>`<option value="${k}" ${k===module?'selected':''}>${l}</option>`).join('')}</select></label>
+<label class="form-row"><span>Run when</span><select name="ruleTrigger"><option value="created">Record is created</option><option value="saved">Record is created or edited</option></select></label>
+<label class="form-row"><span>Only if field</span><select name="ruleField"><option value="">(any record)</option>${opt(fieldOptions)}</select></label>
+<label class="form-row"><span>Equals</span><input name="ruleValue" placeholder="e.g. Trade Show"></label>
+<label class="form-row"><span>Action</span><select name="ruleAction"><option value="create-task">Create a follow-up task</option><option value="set-field">Set a field value</option><option value="assign-owner">Assign owner</option></select></label>
+<label class="form-row"><span>Field to set</span><select name="ruleActionField">${opt(fieldOptions)}</select></label>
+<label class="form-row"><span>Value / task subject / owner</span><input name="ruleActionValue" placeholder="e.g. Call back"></label>
+<label class="form-row"><span>Task due in (days)</span><input name="ruleDays" type="number" min="0" value="1"></label>`,drawerButtons(),(v)=>{
+    if(!v.ruleName){notify('Enter a rule name.');return;}
+    if(v.ruleAction==='set-field'&&!v.ruleActionField){notify('Pick the field to set.');return;}
+    if(v.ruleAction==='assign-owner'&&v.ruleActionValue&&!data.users.some((u)=>u.name===v.ruleActionValue)){notify(`Owner must be an existing user: ${data.users.map((u)=>u.name).join(', ')||'add a user first'}`);return;}
+    data.automations.push({id:crypto.randomUUID(),name:v.ruleName,module:v.ruleModule,trigger:v.ruleTrigger,field:v.ruleField,value:v.ruleValue,action:v.ruleAction,actionField:v.ruleActionField,actionValue:v.ruleActionValue,days:Math.max(0,Number(v.ruleDays)||0),active:true});
+    finish('Workflow rule saved');
+  });
+}
+function phoneDigits(value) { return String(value??'').replace(/[^\d+]/g,'').replace(/^\+/,''); }
+function communicationBar(module,record) {
+  if (!['leads','contacts'].includes(module)) return '';
+  const phone=record.phone||record.mobile||'';
+  const buttons=[
+    record.email?action('send-email','✉ Email',{class:'outline',data:{module,id:record.id}}):'',
+    phone?action('log-call','☎ Call',{class:'outline',data:{module,id:record.id}}):'',
+    phone?action('whatsapp','WhatsApp',{class:'outline',data:{module,id:record.id}}):'',
+  ].filter(Boolean).join(' ');
+  return buttons?`<p style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">${buttons}</p>`:'<p><small>Add an email or phone number to email, call or WhatsApp this record.</small></p>';
+}
+function addRecordNote(module,id,text) {
+  const key=`${module}:${id}`;
+  data.recordNotes[key]=[...(data.recordNotes[key]??[]),{text,at:new Date().toISOString(),author:defaultOwner()}];
+}
 function detail(module,id) {
   const record=data[module].find((r)=>r.id===id);
   if(!record) return;
@@ -548,7 +631,7 @@ function detail(module,id) {
   const conversion=converted?leadConversionLinks(record):'';
   const followUp=module==='leads'?leadFollowUps(record):'';
   const parent=module==='activities'&&record.leadId?data.leads.find((lead)=>lead.id===record.leadId):null;
-  drawer(name(module,record),`<div class="drawer-heading"><h3>${forms[module].label} Information</h3><div class="drawer-actions">${edit}${convert}</div></div><dl class="record-details">${fields.map(([label,key])=>`<dt>${escape(label)}</dt><dd>${escape(show(key,record[key])||'—')}</dd>`).join('')}${parent?`<dt>Lead</dt><dd>${action('detail',escape(name('leads',parent)),{class:'link-button',data:{module:'leads',id:parent.id}})}</dd>`:''}</dl>${followUp}${conversion}${relatedHtml}${notesHtml}`,`${canAdmin()&&!(shared&&module==='users')?action('delete','Delete',{class:'secondary',data:{module,id}}):''}<span class="spacer"></span>${action('close-drawer','Close',{class:'secondary'})}`,module==='users'?null:(values)=>{
+  drawer(name(module,record),`<div class="drawer-heading"><h3>${forms[module].label} Information</h3><div class="drawer-actions">${edit}${convert}</div></div><dl class="record-details">${fields.map(([label,key])=>`<dt>${escape(label)}</dt><dd>${escape(show(key,record[key])||'—')}</dd>`).join('')}${parent?`<dt>Lead</dt><dd>${action('detail',escape(name('leads',parent)),{class:'link-button',data:{module:'leads',id:parent.id}})}</dd>`:''}</dl>${communicationBar(module,record)}${followUp}${conversion}${relatedHtml}${notesHtml}`,`${canAdmin()&&!(shared&&module==='users')?action('delete','Delete',{class:'secondary',data:{module,id}}):''}<span class="spacer"></span>${action('close-drawer','Close',{class:'secondary'})}`,module==='users'?null:(values)=>{
     const text=(values.noteText??'').trim();
     if(!text){notify('Write a note first.');return;}
     data.recordNotes[noteKey]=[...notes,{text,at:new Date().toISOString(),author:defaultOwner()}];
@@ -587,7 +670,18 @@ function readNotificationKeys() {
   return new Set(Array.isArray(saved)?saved:[]);
 }
 
+const alerted=new Set();
+function pushDesktopAlerts(force=false) {
+  if (!('Notification' in window) || Notification.permission!=='granted') return;
+  const seen=readNotificationKeys();
+  for (const {activity,reason,key} of dueNotifications()) {
+    if (seen.has(key) || alerted.has(key)) continue;
+    alerted.add(key);
+    try { new Notification(`${reason||'Reminder'}: ${activity.name}`,{body:`${activity.type??'Task'} due ${activity.date}`,tag:key}); } catch {}
+  }
+}
 function updateNotificationBadge() {
+  pushDesktopAlerts();
   const seen=readNotificationKeys();
   const count=dueNotifications().filter(({key})=>!seen.has(key)).length;
   const badge=$('notification-count');
@@ -606,7 +700,8 @@ function markNotificationsRead(keys) {
 function showNotifications() {
   const entries=dueNotifications(), seen=readNotificationKeys();
   const items=entries.map(({activity,reason,key})=>`<li>${action('open-notification',`<strong>${escape(activity.name)}</strong><small>${reason} · ${escape(activity.date)}${seen.has(key)?'':' · Unread'}</small>`,{class:seen.has(key)?'':'unread',data:{id:activity.id}})}</li>`).join('');
-  drawer('Notifications',items?`<ul class="notification-list">${items}</ul>`:'<p>No activity reminders right now.</p>',
+  const alertsButton=!('Notification' in window)?'':Notification.permission==='granted'?'<p><small>Desktop alerts are on for this browser.</small></p>':action('enable-alerts','Turn on desktop alerts',{class:'outline'});
+  drawer('Notifications',`${alertsButton}${items?`<ul class="notification-list">${items}</ul>`:'<p>No activity reminders right now.</p>'}`,
     `${entries.some(({key})=>!seen.has(key))?action('read-all-notifications','Mark all as read',{class:'secondary'}):''}<span class="spacer"></span>${action('close-drawer','Close',{class:'secondary'})}`,null);
 }
 
@@ -886,6 +981,44 @@ const normalActions={
     try {teamAccessDrawer(await teamAccessRequest('DELETE',email));notify('Team access removed');} catch(error){notify(error.message);}
   },
   'close-banner':()=>{$('banner').hidden=true;},
+  'new-automation':()=>newAutomation(),
+  'toggle-automation':({id})=>{data.automations=data.automations.map((r)=>r.id===id?{...r,active:r.active===false}:r);finish('Workflow rule updated');},
+  'delete-automation':({id})=>{data.automations=data.automations.filter((r)=>r.id!==id);finish('Workflow rule deleted');},
+  'send-email':({module,id})=>{
+    const record=data[module].find((r)=>r.id===id); if(!record) return;
+    drawer(`Email ${name(module,record)}`,`<label class="form-row"><span>To</span><input value="${escape(record.email)}" disabled></label><label class="form-row"><span>Subject</span><input name="emailSubject" required></label><label class="form-row"><span>Message</span><textarea name="emailBody" rows="8"></textarea></label><p><small>Opens your email app with this message ready to send, and logs it on the record.</small></p>`,drawerButtons(),(v)=>{
+      if(!v.emailSubject){notify('Enter a subject.');return;}
+      window.location.href=`mailto:${encodeURIComponent(record.email)}?subject=${encodeURIComponent(v.emailSubject)}&body=${encodeURIComponent(v.emailBody??'')}`;
+      addRecordNote(module,id,`Email sent: ${v.emailSubject}${v.emailBody?`\n${v.emailBody}`:''}`);
+      finish('Email opened in your mail app and logged').then(()=>detail(module,id));
+    });
+  },
+  'log-call':({module,id})=>{
+    const record=data[module].find((r)=>r.id===id); if(!record) return;
+    const phone=record.phone||record.mobile;
+    window.location.href=`tel:${phone.replace(/[^\d+]/g,'')}`;
+    drawer(`Log call with ${name(module,record)}`,`<p>Calling ${escape(phone)}…</p><label class="form-row"><span>Call result</span><select name="callResult">${['Interested','Not interested','No response','Busy','Requested callback'].map((o)=>`<option>${o}</option>`).join('')}</select></label><label class="form-row"><span>Duration (minutes)</span><input name="callDuration" type="number" min="0"></label><label class="form-row"><span>Notes</span><textarea name="callNotes"></textarea></label>`,drawerButtons(),(v)=>{
+      if(Number(v.callDuration)<0){notify('Duration cannot be negative.');return;}
+      const now=new Date();
+      data.activities.push({id:crypto.randomUUID(),type:'Calls',name:`Call with ${name(module,record)}`,date:today(),startTime:now.toTimeString().slice(0,5),status:'Completed',callType:'Outbound',callResult:v.callResult,duration:v.callDuration,description:v.callNotes,owner:defaultOwner(),contact:module==='contacts'?name(module,record):'',...(module==='leads'?{leadId:id}:{})});
+      finish('Call logged').then(()=>detail(module,id));
+    });
+  },
+  'whatsapp':({module,id})=>{
+    const record=data[module].find((r)=>r.id===id); if(!record) return;
+    drawer(`WhatsApp ${name(module,record)}`,`<label class="form-row"><span>Message</span><textarea name="waText" rows="6">Hi ${escape(record.first||name(module,record))}, </textarea></label><p><small>Opens WhatsApp with this message. Include the country code in the phone number (e.g. +91…).</small></p>`,drawerButtons(),(v)=>{
+      window.open(`https://wa.me/${phoneDigits(record.phone||record.mobile)}?text=${encodeURIComponent(v.waText??'')}`,'_blank','noopener');
+      addRecordNote(module,id,`WhatsApp sent: ${v.waText??''}`);
+      finish('WhatsApp opened and logged').then(()=>detail(module,id));
+    });
+  },
+  'enable-alerts':async()=>{
+    if(!('Notification' in window)){notify('This browser does not support desktop alerts.');return;}
+    const result=await Notification.requestPermission();
+    notify(result==='granted'?'Desktop alerts are on':'Desktop alerts were not allowed');
+    if(result==='granted')pushDesktopAlerts(true);
+    showNotifications();
+  },
   'mass-update':({module})=>{
     const fields=[...forms[module].fields,...customFields(module)].filter(([, ,type])=>!['required','textarea','pipelines','stages'].includes(type)&&!['name','last','first'].includes(type));
     const choices=fields.filter(([,key])=>!['name','first','last','email'].includes(key));
@@ -1034,6 +1167,7 @@ document.addEventListener('submit',async (event)=>{
 });
 document.addEventListener('change',(event)=>{
   const input=event.target;
+  if (input.matches('[data-automation-module]')) { const keep=input.form?.elements.namedItem('ruleName')?.value??''; newAutomation(input.value); requestAnimationFrame(()=>{const f=$('drawer').querySelector('[name="ruleName"]'); if(f) f.value=keep;}); return; }
   if (input.matches('select[name="pipeline"]')) {
     const selector=input.form?.elements.namedItem('stage');
     if (selector) {

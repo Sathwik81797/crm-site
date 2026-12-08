@@ -25,6 +25,20 @@ Front-end files for the CRM workspace app.
 - Filters for every field in every module.
 - Bulk Mass update and Change owner.
 - A distinct List View.
+- **Email, Call and WhatsApp** buttons on leads and contacts. They open your mail app,
+  phone dialler or WhatsApp with the message ready, and log it on the record.
+- **Workflow automation** (Settings > Automation): when a lead, contact or deal is
+  created or edited, and optionally a field equals a value, create a follow-up task,
+  set a field, or assign an owner.
+- **Desktop reminder alerts** for due and overdue activities (turn on in Notifications).
+- **More reports** on the Overview dashboard: open pipeline value, won revenue,
+  win rate, leads by source and status, activities due this week.
+
+## Not included (needs a server or paid services)
+- Sending email from the CRM itself or syncing an inbox (needs a mail service).
+- In-app calling and WhatsApp Business API (needs a telephony/WhatsApp provider).
+- Real-time team sync, role-based security and integrations (needs a backend).
+- Native mobile apps.
 
 ## Deploying
 
@@ -34,5 +48,5 @@ workspace saving and `/api/team-access`. Replace only these three files on
 the existing host. Putting them on a plain static host by themselves
 gives a page whose sign-in and online saving don't work.
 
-`index.html` loads `app.js?v=3`. Raise that number on each release so
+`index.html` loads `app.js?v=4`. Raise that number on each release so
 browsers fetch the new script.
