@@ -50,3 +50,11 @@ gives a page whose sign-in and online saving don't work.
 
 `index.html` loads `app.js?v=4`. Raise that number on each release so
 browsers fetch the new script.
+
+## Update 3: scoring, personas, 360° timeline, parent-child, user status
+
+- **Lead scoring and personas** (Settings → Lead Scoring): rules add or subtract points based on field values. Scores run 0–100, graded Hot (70+), Warm (40–69) or Cold. A persona label is set from the first matching rule. Leads and Contacts show Score and Persona columns, and records are re-scored on save, mass update and rule changes. Automations can use Grade and Persona as conditions.
+- **360° timeline** on every record page: creation, notes, emails, WhatsApp messages, calls, tasks, events and deals, newest first.
+- **Parent-child links**: Companies have a Parent Company field and show their child companies. Contacts have Related Contact and Relationship fields (Parent, Guardian, Student and so on) and show links in both directions.
+- **User status**: users can be edited and set to Active or Inactive. Inactive users are hidden from owner pickers and automation assignment.
+- **Not included:** the web lead form needs a public server endpoint, and the current host has none (`/api/leads` returns 404). Scraping and silent IP tracking were left out for legal and privacy reasons (DPDP Act/GDPR).

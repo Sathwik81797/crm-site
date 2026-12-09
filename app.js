@@ -44,7 +44,7 @@ let data = {
 const forms = {
   leads:{
     label:'Lead',title:'All Leads',name:(r)=>[r.first,r.last].filter(Boolean).join(' '),
-    cols:[['Lead Name','last'],['Company','company'],['Email','email'],['Phone','phone'],['Lead Source','source'],['Lead Status','status'],['Lead Owner','owner']],
+    cols:[['Lead Name','last'],['Company','company'],['Email','email'],['Phone','phone'],['Lead Source','source'],['Lead Status','status'],['Score','score'],['Persona','persona'],['Lead Owner','owner']],
     fields:[
       ['First Name','first'],['Last Name','last','required'],['Company','company','required'],['Title','title'],
       ['Email','email','email'],['Phone','phone','tel'],['Mobile','mobile','tel'],['Website','website'],
@@ -52,16 +52,16 @@ const forms = {
       ['Rating','rating'],['Annual Revenue','revenue','number'],['No. of Employees','employees','number'],['Description','description','textarea'],
     ],
   },
-  contacts:{label:'Contact',title:'All Contacts',name:(r)=>[r.first,r.last].filter(Boolean).join(' '),cols:[['Contact Name','last'],['Company Name','company'],['Email','email'],['Phone','phone'],['Contact Owner','owner']],fields:[['First Name','first'],['Last Name','last','required'],['Title','title'],['Email','email','email'],['Company Name','company'],['Mobile','phone','tel'],['Description','description','textarea']]},
-  companies:{label:'Company',title:'All Companies',cols:[['Company Name','name'],['Phone','phone'],['Website','website'],['Company Owner','owner']],fields:[['Company Name','name','required'],['Phone','phone','tel'],['Website','website'],['Industry','industry'],['Description','description','textarea']]},
+  contacts:{label:'Contact',title:'All Contacts',name:(r)=>[r.first,r.last].filter(Boolean).join(' '),cols:[['Contact Name','last'],['Company Name','company'],['Email','email'],['Phone','phone'],['Score','score'],['Persona','persona'],['Contact Owner','owner']],fields:[['First Name','first'],['Last Name','last','required'],['Title','title'],['Email','email','email'],['Company Name','company'],['Mobile','phone','tel'],['Related Contact','relatedContact'],['Relationship','relationship',['','Parent','Guardian','Child','Student','Spouse','Sibling','Manager','Colleague']],['Description','description','textarea']]},
+  companies:{label:'Company',title:'All Companies',cols:[['Company Name','name'],['Parent Company','parentCompany'],['Phone','phone'],['Website','website'],['Company Owner','owner']],fields:[['Company Name','name','required'],['Parent Company','parentCompany'],['Phone','phone','tel'],['Website','website'],['Industry','industry'],['Description','description','textarea']]},
   products:{label:'Product',title:'All Products',cols:[['Product Name','name'],['Product Code','code'],['Unit Price','amount'],['Product Active','status'],['Product Owner','owner']],fields:[['Product Name','name','required'],['Product Code','code'],['Unit Price','amount','number'],['Product Active','status',['Active','Inactive']],['Description','description','textarea']]},
   deals:{label:'Deal',title:'All Deals',cols:[['Deal Name','name'],['Contact Name','contact'],['Company Name','company'],['Stage','stage'],['Amount','amount'],['Closing Date','date'],['Deal Owner','owner']],fields:[['Deal Name','name','required'],['Contact Name','contact'],['Company Name','company'],['Pipeline','pipeline','pipelines'],['Stage','stage','stages'],['Amount','amount','number'],['Closing Date','date','date'],['Description','description','textarea']]},
   activities:{label:'Activity',title:'All Activities',cols:[['Subject','name'],['Due Date','date'],['Status','status'],['Contact Name','contact'],['Owner','owner']],fields:[['Subject','name','required'],['Type','type',['Tasks','Events','Calls']],['Due Date','date','date'],['Status','status',['Not Started','In Progress','Completed','Deferred']],['Contact Name','contact'],['Description','description','textarea']]},
-  users:{label:'User',title:'Active Users',cols:[['Full Name','name'],['Email','email'],['Role','role'],['Profile','profile']],fields:[['Full Name','name','required'],['Email','email','email'],['Role','role'],['Profile','profile',['Super Admin','Administrator','Standard']]]},
+  users:{label:'User',title:'Active Users',cols:[['Full Name','name'],['Email','email'],['Role','role'],['Profile','profile'],['Status','status']],fields:[['Full Name','name','required'],['Email','email','email'],['Role','role'],['Profile','profile',['Super Admin','Administrator','Standard']],['Status','status',['Active','Inactive']]]},
 };
 
 const navigation = [['deals','Pipelines','pipeline'],['leads','Leads','leads'],['contacts','Contacts','contacts'],['companies','Companies','companies'],['products','Products','products'],['activities','Activities','activities'],['dashboards','Dashboards','dashboards']];
-const settings = ['Users and Controls','Organization','Fields','Stages','Forms','Automation','AI','Data Administration','Toppings','Email','Messages','Phone','Social','Signals'];
+const settings = ['Users and Controls','Organization','Fields','Stages','Forms','Automation','Lead Scoring','AI','Data Administration','Toppings','Email','Messages','Phone','Social','Signals'];
 const legacyStorageKey = 'bigin-workspace-v1';
 const demoStorageKey = 'bigin-demo-workspace-v1';
 const shared = document.body.dataset.mode === 'shared';
@@ -78,14 +78,17 @@ const browserSnapshot = (storage,key) => {
 if (!shared) data = {...data,...browserSnapshot(localStore,storageKey)};
 data.recordNotes = data.recordNotes ?? {};
 data.automations = Array.isArray(data.automations) ? data.automations : [];
+data.users = (data.users ?? []).map((u)=>({...u,status:u.status||'Active'}));
+data.scoring = Array.isArray(data.scoring) ? data.scoring : [];
 if (!shared) {
   if (!data.pipelines.length) {
     data.pipelines = ['Sales Pipeline'];
     data.preferences = {...data.preferences,[`pipelineStages:Sales Pipeline`]:[...zohoSalesStages]};
   }
-  if (!data.users.length) data.users = [{id:'default-user',name:'Demo User',email:'',role:'CEO',profile:'Super Admin'}];
+  if (!data.users.length) data.users = [{id:'default-user',name:'Demo User',email:'',role:'CEO',profile:'Super Admin',status:'Active'}];
 }
-const defaultOwner = () => cloud.viewer?.name ?? data.users[0]?.name ?? '';
+const activeUsers = () => data.users.filter((u)=>u.status!=='Inactive');
+const defaultOwner = () => cloud.viewer?.name ?? activeUsers()[0]?.name ?? '';
 const ui = {route:'',view:'',mode:'sheet',page:1,size:20,selected:new Set(),filterOpen:false,filter:'',fieldFilters:{},sort:'',descending:false,activity:'Calendar',calendarMode:'Month',date:new Date(),pipeline:data.pipelines[0],dashboard:data.dashboards[0],setting:settings[0],settingsTab:'Users',drawer:null,collapsed:false};
 let toastTimer;
 let fileModule;
@@ -392,7 +395,7 @@ function countBy(list,key,fallback) {
 function renderSettings() {
   const section = ui.setting;
   const visibleSettings = canAdmin()?settings:[settings[0]];
-  const nav = visibleSettings.map((label,index)=>`${index===9?'<h4>Channels</h4>':''}${action('setting',escape(label),{class:section===label?'active':'',data:{value:label}})}`).join('');
+  const nav = visibleSettings.map((label,index)=>`${label==='Email'?'<h4>Channels</h4>':''}${action('setting',escape(label),{class:section===label?'active':'',data:{value:label}})}`).join('');
   let content;
   if (section===settings[0] && shared) {
     const personal=cloud.viewer?.role==='personal';
@@ -408,6 +411,8 @@ function renderSettings() {
     content=`<section class="settings-content"><h3>Organization</h3><form class="settings-form" data-form="organization">${field(['Organization Name','organization'],data.preferences)}${field(['Currency','currency',['INR','USD','EUR','GBP']],{currency:'INR',...data.preferences})}<button class="primary">Save</button></form></section>`;
   } else if (section==='Automation') {
     content=automationSettings();
+  } else if (section==='Lead Scoring') {
+    content=scoringSettings();
   } else if (shared) {
     content=`<section class="settings-content"><h3>${escape(section)}</h3><p>This feature requires a separate integration.</p></section>`;
   } else {
@@ -427,7 +432,7 @@ function field([label,key,type],record={}) {
   const required=type==='required'||type==='required-date';
   const options=Array.isArray(type)?type:type==='stages'?stagesFor(record.pipeline):type==='pipelines'?data.pipelines:null;
   const hint=key==='description'?' placeholder="Add a description"':'';
-  const catalogs={company:'companies',contact:'contacts'};
+  const catalogs={company:'companies',contact:'contacts',parentCompany:'companies',relatedContact:'contacts'};
   const catalog=catalogs[key];
   const choices=(Array.isArray(type)||type==='stages')&&value&&!options.includes(value)?[value,...options]:options;
   const inputType=type==='required-date'?'date':type==='required'?'text':type??'text';
@@ -462,7 +467,7 @@ function editRecord(module,id,extra={}) {
   if (id&&!existing) return;
   if (module==='leads'&&existing&&isConverted(existing)) return;
   const config=forms[module];
-  const status={leads:'',products:'Active',activities:'Not Started'}[module];
+  const status={leads:'',products:'Active',activities:'Not Started',users:'Active'}[module];
   const defaults={owner:defaultOwner(),pipeline:ui.pipeline,stage:stagesFor()[0],type:ui.activity==='Calendar'?'Tasks':ui.activity,...(status!==undefined?{status}:{}),...extra,...existing};
   const activityLabel={Tasks:'Task',Events:'Event',Calls:'Call'}[defaults.type];
   const label=module==='activities'?activityLabel??config.label:config.label;
@@ -476,8 +481,9 @@ function editRecord(module,id,extra={}) {
   const course=module==='leads'&&isCourseInquiry()?courseFields():[];
   const visibleFields=course.length?[...standard.slice(0,7),...course,...standard.slice(7),...extras.filter((entry)=>!course.some(([,key])=>key===entry[1]))]:[...standard,...extras];
   const address=['leads','contacts','companies'].includes(module)?`<details ${existing?.street?'open':''}><summary>Address Information</summary>${addressFields.map((f)=>field(f,defaults)).join('')}</details>`:'';
-  drawer(`${existing?'Edit':'Create'} ${label}`,`<div class="drawer-heading"><h3>${label} Information</h3>${module==='users'?'':`<label>Owner<select class="round" name="owner">${[...new Set(['',defaults.owner,...data.users.map((u)=>u.name)])].map((u)=>`<option value="${escape(u)}" ${u===defaults.owner?'selected':''}>${escape(u||'Unassigned')}</option>`).join('')}</select></label>`}</div>${visibleFields.map((f)=>field(f,defaults)).join('')}${address}`,drawerButtons(module==='contacts'&&canAdmin()?action('field','Customize Fields',{class:'link-button',data:{module}}):''),(values)=>{
+  drawer(`${existing?'Edit':'Create'} ${label}`,`<div class="drawer-heading"><h3>${label} Information</h3>${module==='users'?'':`<label>Owner<select class="round" name="owner">${[...new Set(['',defaults.owner,...activeUsers().map((u)=>u.name)])].map((u)=>`<option value="${escape(u)}" ${u===defaults.owner?'selected':''}>${escape(u||'Unassigned')}</option>`).join('')}</select></label>`}</div>${visibleFields.map((f)=>field(f,defaults)).join('')}${address}`,drawerButtons(module==='contacts'&&canAdmin()?action('field','Customize Fields',{class:'link-button',data:{module}}):''),(values)=>{
     const updated={...defaults,...values,id:id??crypto.randomUUID()};
+    if (!updated.createdAt) updated.createdAt=new Date().toISOString();
     if (module==='activities'&&updated.startTime&&updated.endTime&&updated.endTime<=updated.startTime) {
       notify('End time must be after start time.');
       return;
@@ -525,7 +531,9 @@ function editRecord(module,id,extra={}) {
       }
       data[module]=data[module].map((r)=>r.id===id?updated:r);
     } else data[module].push(updated);
+    applyScoring(module,updated);
     const automatedTasks=automationModules[module]?runAutomations(module,updated,!existing):[];
+    if (scoredModules.includes(module)) data[module]=data[module].map((r)=>r.id===updated.id?updated:r);
     if (automatedTasks.length) {
       if (existing) data[module]=data[module].map((r)=>r.id===id?updated:r);
       data.activities.push(...automatedTasks);
@@ -547,6 +555,50 @@ function leadEditButton(lead, style) {
 const automationModules = {leads:'Leads',contacts:'Contacts',deals:'Deals'};
 const today = () => new Date().toISOString().slice(0,10);
 const plusDays = (n) => { const d=new Date(); d.setDate(d.getDate()+Number(n||0)); return d.toISOString().slice(0,10); };
+const scoredModules = ['leads','contacts'];
+function gradeFor(score) { return score>=70?'Hot':score>=40?'Warm':'Cold'; }
+function applyScoring(module, record) {
+  if (!scoredModules.includes(module)) return record;
+  let score=0, persona='';
+  for (const rule of data.scoring) {
+    if (rule.module!==module) continue;
+    const value=String(record[rule.field]??'').trim().toLowerCase();
+    const target=String(rule.value??'').trim().toLowerCase();
+    const hit=rule.operator==='contains'?(target&&value.includes(target)):rule.operator==='filled'?value!=='':value===target;
+    if (!hit) continue;
+    score+=Number(rule.points)||0;
+    if (rule.persona&&!persona) persona=rule.persona;
+  }
+  score=Math.max(0,Math.min(100,score));
+  record.score=data.scoring.some((r)=>r.module===module)?String(score):'';
+  record.grade=record.score===''?'':gradeFor(score);
+  record.persona=persona||(record.grade?`${record.grade} ${forms[module].label.toLowerCase()}`:'');
+  return record;
+}
+function rescoreAll() { for (const module of scoredModules) data[module]=data[module].map((r)=>applyScoring(module,{...r})); }
+function scoringSettings() {
+  const fieldsFor=(module)=>forms[module].fields.filter(([, ,type])=>type!=='textarea');
+  const label=(r)=>escape(fieldsFor(r.module).find(([,k])=>k===r.field)?.[0]??r.field);
+  const op={equals:'is',contains:'contains',filled:'is filled in'};
+  const rows=data.scoring.map((r)=>`<div class="record-note" style="border:1px solid var(--edge);border-radius:8px;padding:10px 12px;margin:8px 0"><p style="margin:0 0 6px"><strong>${escape(forms[r.module].title.replace(/^All /,''))}</strong>: if ${label(r)} ${op[r.operator]??'is'}${r.operator==='filled'?'':` "${escape(r.value)}"`} → <strong>${Number(r.points)>=0?'+':''}${Number(r.points)||0} points</strong>${r.persona?` · persona <strong>${escape(r.persona)}</strong>`:''}</p>${action('delete-scoring','Delete',{class:'secondary',data:{id:r.id}})}</div>`).join('');
+  return `<section class="settings-content"><h3>Lead Scoring &amp; Personas</h3><p>Each matching rule adds (or subtracts) points. Scores run 0–100: <strong>Hot</strong> 70+, <strong>Warm</strong> 40–69, <strong>Cold</strong> below 40. The first matching rule with a persona sets the persona label. Score, grade and persona update whenever a record is saved.</p>${rows||'<p><em>No scoring rules yet.</em></p>'}${action('new-scoring','New Scoring Rule',{class:'primary'})} ${data.scoring.length?action('rescore-all','Re-score all records',{class:'outline'}):''}</section>`;
+}
+function newScoring(module='leads') {
+  const fields=forms[module].fields.filter(([, ,type])=>type!=='textarea');
+  drawer('New Scoring Rule',`<label class="form-row"><span>Module</span><select name="scoreModule" data-scoring-module><option value="leads" ${module==='leads'?'selected':''}>Leads</option><option value="contacts" ${module==='contacts'?'selected':''}>Contacts</option></select></label>
+<label class="form-row"><span>Field</span><select name="scoreField">${fields.map(([l,k])=>`<option value="${escape(k)}">${escape(l)}</option>`).join('')}</select></label>
+<label class="form-row"><span>Condition</span><select name="scoreOperator"><option value="equals">is exactly</option><option value="contains">contains</option><option value="filled">is filled in</option></select></label>
+<label class="form-row"><span>Value</span><input name="scoreValue" placeholder="e.g. Trade Show"></label>
+<label class="form-row"><span>Points</span><input name="scorePoints" type="number" min="-100" max="100" value="10" required></label>
+<label class="form-row"><span>Persona (optional)</span><input name="scorePersona" placeholder="e.g. Parent of student"></label>`,drawerButtons(),(v)=>{
+    const points=Number(v.scorePoints);
+    if(!Number.isFinite(points)||points<-100||points>100){notify('Points must be between -100 and 100.');return;}
+    if(v.scoreOperator!=='filled'&&!v.scoreValue){notify('Enter a value to match.');return;}
+    data.scoring.push({id:crypto.randomUUID(),module:v.scoreModule,field:v.scoreField,operator:v.scoreOperator,value:v.scoreValue,points,persona:v.scorePersona});
+    rescoreAll();
+    finish('Scoring rule saved and records re-scored');
+  });
+}
 function runAutomations(module, record, isNew) {
   const tasks=[];
   for (const rule of data.automations) {
@@ -563,7 +615,7 @@ function runAutomations(module, record, isNew) {
   return tasks;
 }
 function automationSettings() {
-  const fieldOptions=(module)=>forms[module].fields.filter(([, ,type])=>type!=='textarea'&&type!=='pipelines').map(([label,key])=>[label,key]);
+  const fieldOptions=(module)=>[...forms[module].fields.filter(([, ,type])=>type!=='textarea'&&type!=='pipelines').map(([label,key])=>[label,key]),...(scoredModules.includes(module)?[['Grade (Hot/Warm/Cold)','grade'],['Persona','persona']]:[])];
   const describe=(r)=>{
     const when=`When a ${forms[r.module].label.toLowerCase()} is ${r.trigger==='created'?'created':'created or edited'}`;
     const cond=r.field?` and ${escape(fieldOptions(r.module).find(([,k])=>k===r.field)?.[0]??r.field)} is "${escape(r.value)}"`:'';
@@ -574,7 +626,7 @@ function automationSettings() {
   return `<section class="settings-content"><h3>Automation</h3><p>Workflow rules run automatically when records are saved in this workspace.</p>${rows||'<p><em>No workflow rules yet.</em></p>'}${action('new-automation','New Workflow Rule',{class:'primary'})}</section>`;
 }
 function newAutomation(module='leads') {
-  const fieldOptions=forms[module].fields.filter(([, ,type])=>type!=='textarea'&&type!=='pipelines');
+  const fieldOptions=[...forms[module].fields.filter(([, ,type])=>type!=='textarea'&&type!=='pipelines'),...(scoredModules.includes(module)?[['Grade (Hot/Warm/Cold)','grade'],['Persona','persona']]:[])];
   const opt=(list,sel)=>list.map(([label,key])=>`<option value="${escape(key)}" ${key===sel?'selected':''}>${escape(label)}</option>`).join('');
   drawer('New Workflow Rule',`<label class="form-row"><span>Rule name</span><input name="ruleName" required></label>
 <label class="form-row"><span>Module</span><select name="ruleModule" data-automation-module>${Object.entries(automationModules).map(([k,l])=>`<option value="${k}" ${k===module?'selected':''}>${l}</option>`).join('')}</select></label>
@@ -587,7 +639,7 @@ function newAutomation(module='leads') {
 <label class="form-row"><span>Task due in (days)</span><input name="ruleDays" type="number" min="0" value="1"></label>`,drawerButtons(),(v)=>{
     if(!v.ruleName){notify('Enter a rule name.');return;}
     if(v.ruleAction==='set-field'&&!v.ruleActionField){notify('Pick the field to set.');return;}
-    if(v.ruleAction==='assign-owner'&&v.ruleActionValue&&!data.users.some((u)=>u.name===v.ruleActionValue)){notify(`Owner must be an existing user: ${data.users.map((u)=>u.name).join(', ')||'add a user first'}`);return;}
+    if(v.ruleAction==='assign-owner'&&v.ruleActionValue&&!activeUsers().some((u)=>u.name===v.ruleActionValue)){notify(`Owner must be an existing user: ${data.users.map((u)=>u.name).join(', ')||'add a user first'}`);return;}
     data.automations.push({id:crypto.randomUUID(),name:v.ruleName,module:v.ruleModule,trigger:v.ruleTrigger,field:v.ruleField,value:v.ruleValue,action:v.ruleAction,actionField:v.ruleActionField,actionValue:v.ruleActionValue,days:Math.max(0,Number(v.ruleDays)||0),active:true});
     finish('Workflow rule saved');
   });
@@ -620,10 +672,26 @@ function detail(module,id) {
     ['Activities','activities',module==='contacts'?data.activities.filter(byContact):module==='deals'?data.activities.filter((a)=>a.dealId===id):[]],
   ];
   const relatedLabel=(mod,r)=>escape(name(mod,r))+(mod==='deals'?` · ${escape(r.stage??'')} · ${money(r.amount)}`:mod==='activities'?` · ${escape(r.type??'')} · ${escape(r.date||'No date')} · ${escape(r.status??'')}`:'');
+  if (module==='companies') {
+    related.unshift(['Parent Company','companies',record.parentCompany?data.companies.filter((c)=>c.name===record.parentCompany&&c.id!==id):[]],['Child Companies','companies',data.companies.filter((c)=>c.parentCompany===record.name&&c.id!==id)]);
+  }
+  if (module==='contacts') {
+    related.unshift([`Related Contact${record.relationship?` (${escape(record.relationship)})`:''}`,'contacts',record.relatedContact?data.contacts.filter((c)=>name('contacts',c)===record.relatedContact&&c.id!==id):[]],['Linked From','contacts',data.contacts.filter((c)=>c.relatedContact===recordName&&c.id!==id)]);
+  }
   const relatedHtml=related.filter(([, ,list])=>list.length).map(([title,mod,list])=>`<h3>${title} (${list.length})</h3>${list.map((r)=>`<p>${action('detail',relatedLabel(mod,r),{class:'link-button',data:{module:mod,id:r.id}})}</p>`).join('')}`).join('');
   const noteKey=`${module}:${id}`;
   const notes=data.recordNotes[noteKey]??[];
-  const notesHtml=module==='users'?'':`<h3>Notes (${notes.length})</h3>${notes.slice().reverse().map((n)=>`<div class="record-note" style="border:1px solid var(--edge);border-radius:8px;padding:8px 10px;margin:6px 0"><p style="margin:0 0 4px">${escape(n.text)}</p><small>${escape(n.author||'')}${n.author?' · ':''}${escape(new Date(n.at).toLocaleString())}</small></div>`).join('')}<label class="form-row"><span>New note</span><textarea name="noteText" placeholder="Add a note"></textarea></label><p><button type="submit" class="outline">Add Note</button></p>`;
+  const linkedActivities=module==='leads'?data.activities.filter((a)=>a.leadId===id):module==='contacts'?data.activities.filter(byContact):module==='deals'?data.activities.filter((a)=>a.dealId===id):module==='companies'?data.activities.filter((a)=>data.contacts.some((c)=>byCompany(c)&&a.contact===name('contacts',c))):[];
+  const linkedDeals=module==='contacts'?data.deals.filter(byContact):module==='companies'?data.deals.filter(byCompany):[];
+  const events=[
+    ...notes.map((n)=>({at:n.at,icon:/^Email sent/.test(n.text)?'✉':/^WhatsApp sent/.test(n.text)?'💬':'📝',title:n.text,meta:n.author||''})),
+    ...linkedActivities.map((a)=>({at:a.date?`${a.date}T${a.startTime||'09:00'}`:a.createdAt??'',icon:a.type==='Calls'?'☎':a.type==='Events'?'📅':'✔',title:`${a.type==='Calls'?'Call':a.type==='Events'?'Event':'Task'}: ${a.name}`,meta:[a.status,a.callResult,a.automated?'automated':''].filter(Boolean).join(' · ')})),
+    ...linkedDeals.map((d)=>({at:d.createdAt??'',icon:'💼',title:`Deal: ${d.name}`,meta:`${d.stage??''} · ${money(d.amount)}`})),
+    ...(record.createdAt?[{at:record.createdAt,icon:'➕',title:`${forms[module].label} created`,meta:record.owner?`Owner: ${record.owner}`:''}]:[]),
+  ].filter((e)=>e.at).sort((a,b)=>String(b.at).localeCompare(String(a.at)));
+  const when=(at)=>{const d=new Date(at);return Number.isNaN(d.getTime())?escape(at):escape(d.toLocaleString([], {dateStyle:'medium',timeStyle:'short'}));};
+  const scoreHtml=scoredModules.includes(module)&&record.score!==undefined&&record.score!==''?`<p style="margin:10px 0"><strong>Score ${escape(record.score)}/100</strong> · ${escape(record.grade)} · ${escape(record.persona)}</p>`:'';
+  const notesHtml=module==='users'?'':`${scoreHtml}<h3>Timeline (${events.length})</h3>${events.map((e)=>`<div class="record-note" style="border-left:3px solid var(--edge);padding:6px 10px;margin:6px 0"><p style="margin:0 0 2px;white-space:pre-wrap">${e.icon} ${escape(e.title)}</p><small>${when(e.at)}${e.meta?' · '+escape(e.meta):''}</small></div>`).join('')||'<p><em>Nothing yet.</em></p>'}<h3>Add a note</h3><label class="form-row"><span>New note</span><textarea name="noteText" placeholder="Add a note"></textarea></label><p><button type="submit" class="outline">Add Note</button></p>`;
   const show=(key,value)=>['amount','revenue'].includes(key)&&value!==''&&value!==undefined?money(value):value;
   const converted=module==='leads'&&isConverted(record);
   const edit=module==='leads'?leadEditButton(record,'outline'):shared&&module==='users'?'':action('edit','Edit',{class:'outline',data:{module,id}});
@@ -982,6 +1050,9 @@ const normalActions={
   },
   'close-banner':()=>{$('banner').hidden=true;},
   'new-automation':()=>newAutomation(),
+  'new-scoring':()=>newScoring(),
+  'delete-scoring':({id})=>{data.scoring=data.scoring.filter((r)=>r.id!==id);rescoreAll();finish('Scoring rule deleted');},
+  'rescore-all':()=>{rescoreAll();finish('All records re-scored');},
   'toggle-automation':({id})=>{data.automations=data.automations.map((r)=>r.id===id?{...r,active:r.active===false}:r);finish('Workflow rule updated');},
   'delete-automation':({id})=>{data.automations=data.automations.filter((r)=>r.id!==id);finish('Workflow rule deleted');},
   'send-email':({module,id})=>{
@@ -1028,13 +1099,13 @@ const normalActions={
       const [label,key,type]=field;
       if(Array.isArray(type)&&values.massValue&&!type.includes(values.massValue)){notify(`${label} must be one of: ${type.filter(Boolean).join(', ')}`);return;}
       if(nonNegativeFields.some(([k])=>k===key)&&Number(values.massValue)<0){notify(`${label} cannot be negative.`);return;}
-      data[module]=data[module].map((r)=>ui.selected.has(r.id)?{...r,[key]:values.massValue}:r);
+      data[module]=data[module].map((r)=>ui.selected.has(r.id)?applyScoring(module,{...r,[key]:values.massValue}):r);
       const count=ui.selected.size;ui.selected.clear();
       finish(`${label} updated on ${count} record${count===1?'':'s'}`);
     });
   },
   'change-owner':({module})=>{
-    const owners=['',...data.users.map((u)=>u.name)];
+    const owners=['',...activeUsers().map((u)=>u.name)];
     drawer(`Change Owner (${ui.selected.size} selected)`,`<label class="form-row"><span>New owner</span><select name="newOwner">${owners.map((o)=>`<option value="${escape(o)}">${escape(o||'Unassigned')}</option>`).join('')}</select></label>`,drawerButtons(),(values)=>{
       data[module]=data[module].map((r)=>ui.selected.has(r.id)?{...r,owner:values.newOwner}:r);
       const count=ui.selected.size;ui.selected.clear();
@@ -1167,6 +1238,7 @@ document.addEventListener('submit',async (event)=>{
 });
 document.addEventListener('change',(event)=>{
   const input=event.target;
+  if (input.matches('[data-scoring-module]')) { newScoring(input.value); return; }
   if (input.matches('[data-automation-module]')) { const keep=input.form?.elements.namedItem('ruleName')?.value??''; newAutomation(input.value); requestAnimationFrame(()=>{const f=$('drawer').querySelector('[name="ruleName"]'); if(f) f.value=keep;}); return; }
   if (input.matches('select[name="pipeline"]')) {
     const selector=input.form?.elements.namedItem('stage');
