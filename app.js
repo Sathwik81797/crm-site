@@ -76,16 +76,7 @@ const browserSnapshot = (storage,key) => {
   try { return JSON.parse(storage.getItem(key)); } catch { return null; }
 };
 if (!shared) data = {...data,...browserSnapshot(localStore,storageKey)};
-function normalizeData() {
-  data.recordNotes = data.recordNotes && typeof data.recordNotes==='object' ? data.recordNotes : {};
-  data.automations = Array.isArray(data.automations) ? data.automations : [];
-  data.scoring = Array.isArray(data.scoring) ? data.scoring : [];
-  data.users = (data.users ?? []).map((u)=>({...u,status:u.status||'Active'}));
-  for (const key of ['leads','contacts','companies','products','deals','activities','components','stages','pipelines']) if (!Array.isArray(data[key])) data[key]=[];
-  for (const key of ['fields','views','notes','preferences']) if (!data[key]||typeof data[key]!=='object') data[key]={};
-  if (!Array.isArray(data.dashboards)||!data.dashboards.length) data.dashboards=['Overview'];
-}
-normalizeData();
+function normalizeData(){data.recordNotes=data.recordNotes&&typeof data.recordNotes==='object'?data.recordNotes:{};data.automations=Array.isArray(data.automations)?data.automations:[];data.scoring=Array.isArray(data.scoring)?data.scoring:[];data.users=(data.users??[]).map((u)=>({...u,status:u.status||'Active'}));for(const k of ['leads','contacts','companies','products','deals','activities','components','stages','pipelines'])if(!Array.isArray(data[k]))data[k]=[];for(const k of ['fields','views','notes','preferences'])if(!data[k]||typeof data[k]!=='object')data[k]={};if(!Array.isArray(data.dashboards)||!data.dashboards.length)data.dashboards=['Overview'];}normalizeData();
 if (!shared) {
   if (!data.pipelines.length) {
     data.pipelines = ['Sales Pipeline'];
@@ -116,6 +107,7 @@ function acceptWorkspace(latest) {
   cloud.revision=latest.revision;
   if (latest.viewer) cloud.viewer=latest.viewer;
   data=structuredClone(latest.data);
+  cloud.members=latest.members;
   data.users=latest.members ?? cloud.committed?.users ?? [];
   normalizeData();
   cloud.committed=structuredClone(data);
@@ -136,7 +128,7 @@ async function refreshWorkspace() {
     if (!response.ok) throw new Error(response.status===401?'Sign in to open the workspace.':'The shared workspace is temporarily unavailable.');
     const latest=await response.json();
     if (cloud.saving || cloud.revision!==initial || ui.drawer) return;
-    if (latest.revision!==initial || JSON.stringify(latest.members)!==JSON.stringify(data.users) || JSON.stringify(latest.viewer)!==JSON.stringify(cloud.viewer)) {
+    if (latest.revision!==initial || JSON.stringify(latest.members)!==JSON.stringify(cloud.members) || JSON.stringify(latest.viewer)!==JSON.stringify(cloud.viewer)) {
       acceptWorkspace(latest);
       render();
     }
