@@ -76,10 +76,16 @@ const browserSnapshot = (storage,key) => {
   try { return JSON.parse(storage.getItem(key)); } catch { return null; }
 };
 if (!shared) data = {...data,...browserSnapshot(localStore,storageKey)};
-data.recordNotes = data.recordNotes ?? {};
-data.automations = Array.isArray(data.automations) ? data.automations : [];
-data.users = (data.users ?? []).map((u)=>({...u,status:u.status||'Active'}));
-data.scoring = Array.isArray(data.scoring) ? data.scoring : [];
+function normalizeData() {
+  data.recordNotes = data.recordNotes && typeof data.recordNotes==='object' ? data.recordNotes : {};
+  data.automations = Array.isArray(data.automations) ? data.automations : [];
+  data.scoring = Array.isArray(data.scoring) ? data.scoring : [];
+  data.users = (data.users ?? []).map((u)=>({...u,status:u.status||'Active'}));
+  for (const key of ['leads','contacts','companies','products','deals','activities','components','stages','pipelines']) if (!Array.isArray(data[key])) data[key]=[];
+  for (const key of ['fields','views','notes','preferences']) if (!data[key]||typeof data[key]!=='object') data[key]={};
+  if (!Array.isArray(data.dashboards)||!data.dashboards.length) data.dashboards=['Overview'];
+}
+normalizeData();
 if (!shared) {
   if (!data.pipelines.length) {
     data.pipelines = ['Sales Pipeline'];
@@ -111,6 +117,7 @@ function acceptWorkspace(latest) {
   if (latest.viewer) cloud.viewer=latest.viewer;
   data=structuredClone(latest.data);
   data.users=latest.members ?? cloud.committed?.users ?? [];
+  normalizeData();
   cloud.committed=structuredClone(data);
   if (!data.pipelines.includes(ui.pipeline)) ui.pipeline=data.pipelines[0];
   if (!data.dashboards.includes(ui.dashboard)) ui.dashboard='Overview';
